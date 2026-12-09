@@ -1,0 +1,87 @@
+# BTC 15-minute Polymarket prediction bot - settings.
+# All numbers below are STARTING GUESSES, not tuned values. Tune them only from logged results.
+
+bot_name: Claude-bot       # tag on every Telegram message, so you can tell two bots apart
+symbol: BTCUSDT
+window_seconds: 900
+
+# MAIN MODE: call UP or DOWN shortly BEFORE the next 15-minute window starts.
+# With no strike price yet, the call comes only from order flow, book, momentum, whales and news,
+# so expect it to be much closer to a coin flip than a late in-window call.
+pre_window:
+  enabled: true
+  seconds_before_start: 60
+  always_send: true      # send an UP/DOWN call every window; the verdict line says BET or NO EDGE
+  min_prob: 0.57         # to be a BET, model probability for the side must be at least this
+  min_edge: 0.03         # and beat the Polymarket ask by this much after the fee buffer
+
+# OPTIONAL second mode: predictions inside a live window (price vs strike). Off by default.
+# To switch on, e.g.: checkpoints_seconds_left: [600, 420, 240, 120] and alert_checkpoints: [240]
+checkpoints_seconds_left: []
+alert_checkpoints: []
+
+hosts:
+  spot: https://api.binance.com        # if you get HTTP 451, try https://data-api.binance.vision
+  futures: https://fapi.binance.com    # no public alternative; futures features are skipped if blocked
+  gamma: https://gamma-api.polymarket.com
+  clob: https://clob.polymarket.com
+  data: https://data-api.polymarket.com
+  hyperliquid: https://api.hyperliquid.xyz
+
+decision:
+  min_edge: 0.05          # model prob minus ask price minus fee_buffer must be at least this (5 points)
+  fee_buffer: 0.02        # allowance for Polymarket fees (check the current fee schedule and adjust)
+  min_prob: 0.58          # model must give the chosen side at least this probability
+  max_ask: 0.85           # skip if you would have to pay more than this per share
+  max_spread: 0.06        # skip if Polymarket bid/ask spread is wider than this
+  min_ask_depth_usd: 20   # skip if there is less than this much sitting at the best ask
+  macro_blackout_minutes: 15
+  # Scheduled high-impact events (FOMC, CPI, jobs). UTC ISO times. Fill these in yourself, e.g.
+  # macro_events_utc: ["2026-12-10T13:30:00Z"]
+  macro_events_utc: []
+
+# How much each factor can nudge the baseline probability (in logit units). Guesses, not tuned.
+# Each factor value is between -1 and +1. Set a weight to 0 to switch a factor off.
+weights:
+  book_imbalance: 0.25
+  taker_flow: 0.35
+  momentum: 0.20
+  funding: 0.05
+  binance_big_trades: 0.15
+  poly_whales: 0.20
+  tracked_wallets: 0.30
+  hyperliquid: 0.0        # position snapshots are a weak short-term signal, so logged but off by default
+  news: 0.10
+logit_cap: 0.8            # total adjustment can never exceed this
+
+whales:
+  poly_min_trade_usd: 10000        # a single trade this big in the 15m market counts as a whale trade
+  poly_scale_usd: 100000           # net whale flow of this size gives a factor value of about 0.76
+  binance_min_trade_usd: 250000
+  binance_scale_usd: 2000000
+  tracked_wallets: []              # Polymarket proxy wallet addresses to follow, e.g. ["0xabc..."]
+  tracked_scale_usd: 20000
+  hyperliquid_wallets: []          # optional Hyperliquid addresses of large BTC traders
+
+news:
+  enabled: true
+  refresh_seconds: 120
+  max_age_minutes: 60
+  feeds:
+    - https://www.coindesk.com/arc/outboundfeeds/rss/
+    - https://cointelegraph.com/rss
+
+staking:
+  bankroll_usd: 100
+  stake_pct: 0.01
+  max_stake_pct: 0.02
+  max_daily_losses: 5       # after this many losing alerts in a local day, alerts stop until tomorrow
+
+paper_fee_per_share: 0.01   # fee assumed per share in the paper profit calculation
+
+telegram:
+  timezone: America/Port_of_Spain
+  daily_summary_hour_local: 7
+
+health_stale_seconds: 120   # warn on Telegram if no good data for this long
+db_path: data/bot.db
