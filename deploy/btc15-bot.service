@@ -1,0 +1,15 @@
+[Unit]
+Description=BTC 15m Polymarket prediction bot (alert-only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/btc15-bot
+ExecStart=/root/btc15-bot/venv/bin/python -m bot.main
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
