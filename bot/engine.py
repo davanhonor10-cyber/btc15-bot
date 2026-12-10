@@ -134,21 +134,19 @@ def confidence_label(p_side):
 
 
 def decide(p_up, book_up, book_down, cfg, in_blackout):
-    """Pick the better side and apply the no-trade filters.
+    """The call is always the side the model favours (UP if p_up >= 0.5). Then apply the no-trade filters.
 
     Returns dict with side, p_side, ask, edge, spread, skipped_reason (None means the bet qualifies).
     """
     dc = cfg["decision"]
-    options = []
-    for side, p, book in (("UP", p_up, book_up), ("DOWN", 1.0 - p_up, book_down)):
-        if book and book.get("ask") is not None:
-            options.append((p - book["ask"] - dc["fee_buffer"], side, p, book))
-    if not options:
-        return {"side": "UP" if p_up >= 0.5 else "DOWN", "p_side": max(p_up, 1 - p_up), "ask": None,
-                "edge": None, "spread": None, "skipped_reason": "no_polymarket_book"}
-    options.sort(key=lambda x: x[0], reverse=True)
-    edge, side, p_side, book = options[0]
+    side = "UP" if p_up >= 0.5 else "DOWN"
+    p_side = p_up if side == "UP" else 1.0 - p_up
+    book = book_up if side == "UP" else book_down
+    if not book or book.get("ask") is None:
+        return {"side": side, "p_side": p_side, "ask": None, "edge": None, "spread": None,
+                "skipped_reason": "no_polymarket_book"}
     ask = book["ask"]
+    edge = p_side - ask - dc["fee_buffer"]
     spread = (ask - book["bid"]) if book.get("bid") is not None else None
 
     reason = None

@@ -19,7 +19,7 @@ TESTS = [
     ("Binance futures", "futures", "/fapi/v1/ping", None),
     ("Polymarket Gamma", "gamma", "/markets", {"limit": 1}),
     ("Polymarket CLOB", "clob", "/time", None),
-    ("Polymarket data API", "data", "/trades", {"limit": 1}),
+    ("Polymarket data API", "data", "/v2/trades", {"limit": 1}),
     ("Hyperliquid", "hyperliquid", None, None),
 ]
 

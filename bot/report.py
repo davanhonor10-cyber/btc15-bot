@@ -94,6 +94,28 @@ def build_report(store, since_ts, cfg, label="Report"):
     return "\n".join(lines)
 
 
+def build_short_report(store, since_ts, cfg):
+    """Compact scorecard for the daily Telegram message."""
+    fee = cfg["paper_fee_per_share"]
+    rows = store.joined_rows(since_ts)
+    if not rows:
+        return "\U0001F4C8 Daily summary \u00b7 nothing to score yet"
+    s = compute_stats(rows, fee)
+    bets = bet_stats([r for r in rows if r["alerted"]], fee)
+    lines = [
+        "\U0001F4C8 <b>Daily summary</b> (24h)",
+        f"\U0001F3AF {s['n']} calls \u00b7 direction right {s['direction_acc'] * 100:.0f}%",
+        f"\U0001F9EE Brier {s['brier_model']:.3f} (coin flip 0.250)",
+    ]
+    if bets["n"]:
+        lines.append(f"\U0001F4B0 {bets['n']} BETs \u00b7 win {bets['win_rate'] * 100:.0f}% \u00b7 "
+                     f"P/L {bets['pnl']:+.2f}/share \u00b7 ROI {bets['roi'] * 100:+.0f}%")
+    else:
+        lines.append("\U0001F4B0 no BET verdicts scored yet")
+    lines.append("\u2139\uFE0F Too early to judge until ~300 BETs" if bets["n"] < 100 else "\u2139\uFE0F Check it holds across days")
+    return "\n".join(lines)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--hours", type=float, default=24 * 7)

@@ -13,12 +13,20 @@ def signed_usd(trade):
     return usd if bullish else -usd
 
 
+def rows(resp):
+    """Polymarket Data API v2 wraps rows as {"data": [...], "pagination": {...}}. Also accept a bare list."""
+    if isinstance(resp, dict):
+        return resp.get("data") or []
+    return resp or []
+
+
 def net_flow(trades, condition_id, since_ts, min_usd=0.0):
     """Net bullish minus bearish USD for trades in one market since since_ts."""
     net = 0.0
     count = 0
     for t in trades:
-        if condition_id and t.get("conditionId") not in (None, condition_id):
+        tc = t.get("condition_id") or t.get("conditionId")   # v2 uses snake_case, v1 used camelCase
+        if condition_id and tc is not None and str(tc).lower() != str(condition_id).lower():
             continue
         if float(t.get("timestamp", 0)) < since_ts:
             continue
@@ -31,18 +39,20 @@ def net_flow(trades, condition_id, since_ts, min_usd=0.0):
 
 
 async def market_whale_flow(session, data_host, condition_id, since_ts, min_usd):
-    trades = await get_json(session, f"{data_host}/trades", {"market": condition_id, "limit": 500})
-    return net_flow(trades, condition_id, since_ts, min_usd)
+    # Data API v2 (v1 was retired on 2 Nov 2026): market filter is `condition`, rows are in `data`.
+    resp = await get_json(session, f"{data_host}/v2/trades", {"condition": condition_id, "limit": 1000})
+    return net_flow(rows(resp), condition_id, since_ts, min_usd)
 
 
 async def tracked_flow(session, data_host, wallets, condition_id, since_ts):
     total, n = 0.0, 0
     for w in wallets:
         try:
-            trades = await get_json(session, f"{data_host}/trades", {"user": w, "limit": 50})
+            resp = await get_json(session, f"{data_host}/v2/trades",
+                                  {"user": w, "start": int(since_ts), "limit": 100, "taker_only": "false"})
         except Exception:
             continue
-        net, c = net_flow(trades, condition_id, since_ts, 0.0)
+        net, c = net_flow(rows(resp), condition_id, since_ts, 0.0)
         total += net
         n += c
     return total, n

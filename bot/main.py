@@ -1,6 +1,7 @@
 """Main loop: find the active 15m market, predict at each checkpoint, log everything, alert on edge."""
 import argparse
 import asyncio
+import html
 import logging
 import time
 from datetime import datetime
@@ -10,7 +11,7 @@ import aiohttp
 
 from . import binance, engine, news, notify, polymarket, whales
 from .config import load_config
-from .report import build_report, _paper_pnl
+from .report import build_short_report, _paper_pnl
 from .store import Store
 
 log = logging.getLogger("bot")
@@ -113,39 +114,36 @@ def handle_checkpoint(cfg, store, st, start, end, cp, res, now):
 
 
 def format_pre_alert(res, cfg, next_start, now, slug, is_bet, note=None):
+    """Compact Telegram message (HTML)."""
     tz = ZoneInfo(cfg["telegram"]["timezone"])
-    st = cfg["staking"]
-    dc = cfg["decision"]
-    stake = min(st["bankroll_usd"] * st["stake_pct"], st["bankroll_usd"] * st["max_stake_pct"])
+    dc, sc, pw = cfg["decision"], cfg["staking"], cfg["pre_window"]
+    stake = min(sc["bankroll_usd"] * sc["stake_pct"], sc["bankroll_usd"] * sc["max_stake_pct"])
     mins, secs = divmod(max(int(next_start - now), 0), 60)
-    parts = [f"{label} {res['features'][k]:+.2f}" for k, label in FACTOR_LABELS.items()
-             if cfg["weights"].get(k, 0) > 0]
+    icon = "\U0001F7E2" if res["side"] == "UP" else "\U0001F534"
+    name = html.escape(cfg.get("bot_name") or "")
+    contrib = sorted(
+        ((abs(cfg["weights"].get(k, 0) * res["features"][k]), label, res["features"][k])
+         for k, label in FACTOR_LABELS.items() if cfg["weights"].get(k, 0) > 0),
+        reverse=True)
+    drivers = " \u00b7 ".join(f"{label} {v:+.1f}" for c, label, v in contrib[:3] if c > 0)
     lines = [
-        f"NEXT BTC 15m window starts {clock(next_start, tz)} (in {mins}:{secs:02d})",
-        f"CALL: {res['side']} | model {res['p_side'] * 100:.0f}% | "
-        f"confidence {engine.confidence_label(res['p_side'])}",
+        f"{icon} <b>{res['side']}</b> \u00b7 {res['p_side'] * 100:.0f}% \u00b7 {engine.confidence_label(res['p_side'])}",
+        f"{name + ' \u00b7 ' if name else ''}window {clock(next_start, tz)} \u00b7 starts in {mins}:{secs:02d}",
     ]
     if res.get("ask") is not None:
-        pw = cfg["pre_window"]
-        lines.append(f"Polymarket {res['side']} ask {res['ask'] * 100:.0f}c | edge {res['edge'] * 100:+.1f} pts "
-                     f"after {dc['fee_buffer'] * 100:.0f} pt fee buffer")
+        lines.append(f"\U0001F4B5 ask {res['ask'] * 100:.0f}c \u00b7 edge {res['edge'] * 100:+.1f} pts")
         if is_bet:
             max_ask = res["p_side"] - dc["fee_buffer"] - pw["min_edge"]
-            lines.append(f"VERDICT: BET {res['side']}. Suggested stake ${stake:.2f}. "
-                         f"Skip if the ask is above {max_ask * 100:.0f}c.")
+            lines.append(f"\u2705 <b>BET ${stake:.2f}</b> \u00b7 skip above {max_ask * 100:.0f}c")
+        elif note and "loss limit" in note:
+            lines.append("\U0001F6D1 <b>Daily loss limit</b> \u00b7 stop for today")
         else:
-            why = note or res.get("skipped_reason") or "no edge"
-            lines.append(f"VERDICT: NO EDGE, skip this window ({why}).")
+            lines.append("\u23F8 <b>No edge</b> \u00b7 skip")
     else:
-        lines.append("Polymarket price for the next market is not available yet.")
-        lines.append("VERDICT: no edge check possible, treat as skip unless you can see a good price.")
-    lines.append(f"BTC now {res['price']:,.0f}")
-    lines.append("Factors: " + ", ".join(parts))
-    lines.append("There is no strike yet, so this call is only flow, book, momentum, whales and news. "
-                 "Expect it to be close to a coin flip.")
-    if res.get("missing"):
-        lines.append("Missing data: " + ", ".join(res["missing"]))
-    lines.append(f"https://polymarket.com/event/{slug}")
+        lines.append("\u26A0\uFE0F No Polymarket price yet \u00b7 treat as skip")
+    if drivers:
+        lines.append(f"\U0001F4CA {drivers}")
+    lines.append(f'<a href="https://polymarket.com/event/{html.escape(slug)}">Open market</a>')
     return "\n".join(lines)
 
 
@@ -253,9 +251,8 @@ async def resolve_windows(s, cfg, store, st, now):
         if row:
             won = (row["side"] == "UP") == up
             pnl = _paper_pnl({**row, "outcome_up": 1 if up else 0}, cfg["paper_fee_per_share"])
-            msg = (f"Result for window ending {clock(end, tz)}: {'UP' if up else 'DOWN'} won. "
-                   f"Alert ({row['side']} at {row['ask'] * 100:.0f}c) {'WON' if won else 'LOST'}. "
-                   f"Paper P/L {pnl:+.2f} per share. (result source: {source})")
+            msg = (f"{'\u2705 WON' if won else '\u274C LOST'} \u00b7 {row['side']} @ {row['ask'] * 100:.0f}c \u00b7 "
+                   f"{pnl:+.2f}/share \u00b7 {'UP' if up else 'DOWN'} won \u00b7 window ended {clock(end, tz)}")
             await notify.send(s, cfg, msg)
 
 
@@ -269,8 +266,7 @@ async def run(cfg):
         loc = datetime.fromtimestamp(now, tz)
         if loc.hour >= cfg["telegram"]["daily_summary_hour_local"]:
             st.summary_day = loc.date()  # first summary is tomorrow morning
-        await notify.send(s, cfg, "BTC15 bot started. Alert-only mode: it never places bets. "
-                                  "Every prediction is logged for the scorecard.")
+        await notify.send(s, cfg, "\U0001F7E2 BTC15 bot online \u00b7 calls ~60s before each window \u00b7 alerts only, no bets placed")
         last_ping = 0.0
         while True:
             try:
@@ -315,7 +311,7 @@ async def run(cfg):
                             log.info("PRE next=%s p_up=%.3f side=%s edge=%s skip=%s", end, res["p_up"],
                                      res["side"], res["edge"], res["skipped_reason"])
                             if text:
-                                await notify.send(s, cfg, text)
+                                await notify.send(s, cfg, text, html_mode=True)
                         else:
                             log.warning("pre-window call not scored: %s", res["reason"])
                         continue
@@ -351,17 +347,17 @@ async def run(cfg):
 
                 if now - st.last_ok > cfg["health_stale_seconds"] and not st.warned:
                     st.warned = True
-                    await notify.send(s, cfg, "WARNING: BTC15 bot has had no good market data for "
-                                              f"{int(now - st.last_ok)}s. Check the VPS and logs.")
+                    await notify.send(s, cfg, f"\u26A0\uFE0F BTC15 bot: no market data for {int(now - st.last_ok)}s. "
+                                              "Check the VPS and logs.")
                 elif st.warned and now - st.last_ok < 60:
                     st.warned = False
-                    await notify.send(s, cfg, "BTC15 bot data feed recovered.")
+                    await notify.send(s, cfg, "\u2705 BTC15 bot data feed recovered")
 
                 loc = datetime.fromtimestamp(now, tz)
                 if (loc.hour >= cfg["telegram"]["daily_summary_hour_local"]
                         and st.summary_day != loc.date()):
                     st.summary_day = loc.date()
-                    await notify.send(s, cfg, build_report(store, now - 86400, cfg, "Daily summary (24h)"))
+                    await notify.send(s, cfg, build_short_report(store, now - 86400, cfg))
             except Exception:
                 log.exception("loop error")
                 await asyncio.sleep(4)
